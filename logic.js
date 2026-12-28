@@ -151,8 +151,11 @@ const Jeu = (() => {
 
   const absence = (S, sec) => {
     sec = Math.min(sec, ABSENCE_MAX);
-    const P = perso(S), n = Math.floor(sec / (pvE(farm(S)) / dps(P) + 1.3) * .5), avant = S.niv, cr = n * crE(farm(S)) * P.cred;
-    S.credits += cr; S.totalKills += n; gagnerXp(S, n * xpE(farm(S)) * P.xp); gagnerMaitrise(S, n);
+    // Hors ligne, le héros farme l'étage le plus rentable parmi ceux qu'il a atteints.
+    const P = perso(S), rythme = e => .5 / (pvE(e) / dps(P) + 1.3); let e = 1;
+    for (let k = 1; k <= farm(S); k++) if (!estBoss(k) && xpE(k) * rythme(k) > xpE(e) * rythme(e)) e = k;
+    const n = Math.floor(sec * rythme(e)), avant = S.niv, cr = n * crE(e) * P.cred;
+    S.credits += cr; S.totalKills += n; gagnerXp(S, n * xpE(e) * P.xp); gagnerMaitrise(S, n);
     return { sec, n, cr, avant, niv: S.niv };
   };
 

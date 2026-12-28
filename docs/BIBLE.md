@@ -60,3 +60,18 @@ Ton plafond décide de ton étage, de ton métier et de tes médecins. La versio
 - **Implants.** 8 emplacements, 2 modèles chacun, 5 raretés. Améliorés en crédits, mutés avec la **sève** des boss.
 - **Humanité.** De 100 à 0. Chaque point perdu donne +1 % de dégâts. Sous 50, des crises : dégâts ×2,5 donnés, ×1,6 subis.
 - **Maîtrise.** Chaque archétype monte séparément et laisse un bonus permanent. La maîtrise 10 ouvre un nouvel archétype.
+
+## État du prototype
+
+Jouable : `index.html` (servir le dossier avec un petit serveur web). Aucun outil de compilation.
+
+| Fichier | Rôle |
+|---|---|
+| `logic.js` | Règles et équilibrage, sans affichage |
+| `histoire.js` | Chapitres, personnages, boss |
+| `perso3d.js` | Personnages 3D et apparence |
+| `monde3d.js` | Tour, caméra, effets |
+| `app.js`, `style.css` | Interface, son, sauvegarde |
+| `tests/simulation.js` | Parties simulées : `node tests/simulation.js` |
+
+La partie est enregistrée sur l'appareil seulement. Reste à faire : application installable pour les stores, sauvegarde en ligne, musique, argent.

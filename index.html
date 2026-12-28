@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Sans plafond</title>
+<meta name="claude:search" content="Jeu mobile RPG de grind en 3D stylisée, dans une ville-tour cyberpunk. On crée son personnage, il se bat seul et gagne des niveaux en pluie, puis on affronte les boss à la main en frappant et en esquivant. Implants, éveils, archétypes, histoire dialoguée. Autres noms : idle RPG, clicker, jeu de level up, action RPG cyberpunk.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#14090d">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="vue3d"></canvas>
+<div id="crise" aria-hidden="true"></div>
+<div id="chiffres" aria-hidden="true"></div>
+<div id="ui">
+  <section id="titre">
+    <h1>Sans plafond</h1>
+    <p>Le Système t’a donné un niveau maximum : 1. Quelque chose en toi n’est pas d’accord.</p>
+    <button class="gros" data-a="commencer" disabled>Chargement de la tour…</button>
+  </section>
+  <header id="haut" hidden></header>
+  <div id="annonce" aria-live="polite"></div>
+  <main id="bas" hidden>
+    <div id="dock"></div>
+    <div id="panneau"></div>
+    <nav id="nav"></nav>
+  </main>
+  <section id="atelier" hidden></section>
+  <section id="dialogue" hidden></section>
+  <section id="modale" hidden></section>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="logic.js"></script>
+<script src="histoire.js"></script>
+<script src="perso3d.js"></script>
+<script src="monde3d.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -61,8 +61,8 @@ const Perso3D = (() => {
     const pic = (x, y, z, r, l, rx, rz) => piece(h, g('Cone', 1, 1, 6), m, x, y, z, [r, l, r * .75], [rx, 0, rz]);
     if (k === 'chauve') return;
     const cale = (e, th) => piece(h, g('Sphere', 1, 20, 14, 0, 2 * P, 0, th), m, 0, .012, -.012, [.158 * e, .178 * e, .165 * e], [-.32, 0, 0]);
-    if (k === 'rase') return cale(1.005, 1.5);
-    if (k === 'crete') { cale(1.004, 1.45); for (let i = 0; i < 7; i++) { const a = 1.05 - i * .42; pic(0, .02 + Math.cos(a) * .2, Math.sin(a) * .19, .036, .17, a, 0); } return; }
+    if (k === 'rase') return cale(1.05, 1.5);
+    if (k === 'crete') { cale(1.05, 1.45); for (let i = 0; i < 7; i++) { const a = 1.05 - i * .42; pic(0, .02 + Math.cos(a) * .2, Math.sin(a) * .19, .036, .17, a, 0); } return; }
     if (k === 'afro') { s(0, .07, -.04, .235, .215, .215); return; }
     cale(1.09, 1.52); // calotte, puis volume arrière
     s(0, -.005, -.062, .158, .155, .125);
@@ -84,6 +84,23 @@ const Perso3D = (() => {
     traqueur: (m, L) => { piece(m, g('Box', .045, .16, .07), toon('#1c1720')); piece(m, g('Box', .06, .42, .1), toon('#6d737e'), 0, .2, .05); piece(m, g('Box', .064, .3, .02), glow(L.bug), 0, .22, .09); piece(m, g('Cylinder', .022, .022, .12, 8), toon('#1c1720'), 0, .46, .06); },
     pirate: (m, L) => { const n = pivot(m, .1, .5, .15); n.name = 'noyau'; piece(n, g('Icosahedron', .1, 0), glow(L.bug)); for (const r of [0, 1.2, 2.3]) piece(n, g('Torus', .17, .008, 6, 28), toon('#d9dde6'), 0, 0, 0, null, [r, r * 1.4, 0]); },
     dompteur: (m, L) => { piece(m, g('Cylinder', .02, .024, .2, 8), toon('#1c1720')); let p = m, y = .13; for (let i = 0; i < 9; i++) { p = pivot(p, 0, y, 0); p.name = 'maillon'; y = .115; piece(p, g('Cylinder', .014, .016, .1, 6), i % 2 ? glow(L.bug) : toon('#3a323c'), 0, .05, 0); } },
+  };
+
+  // Fusionne les pièces de chaque articulation par matière : 3 fois moins d'appels de dessin.
+  const fusion = l => {
+    const P = [], N = [], v = new T.Vector3(), nm = new T.Matrix3();
+    for (const m of l) { m.updateMatrix(); nm.getNormalMatrix(m.matrix); const ge = m.geometry, p = ge.attributes.position, n = ge.attributes.normal, ix = ge.index, c = ix ? ix.count : p.count;
+      for (let i = 0; i < c; i++) { const j = ix ? ix.getX(i) : i; v.fromBufferAttribute(p, j).applyMatrix4(m.matrix); P.push(v.x, v.y, v.z); v.fromBufferAttribute(n, j).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); } }
+    const o = new T.BufferGeometry(); o.setAttribute('position', new T.Float32BufferAttribute(P, 3)); o.setAttribute('normal', new T.Float32BufferAttribute(N, 3)); return o;
+  };
+  const alleger = (racine, jete) => {
+    const groupes = []; racine.traverse(o => o.isGroup && groupes.push(o));
+    for (const gr of groupes) {
+      const par = new Map(), traits = [];
+      for (const m of [...gr.children]) if (m.isMesh && !m.material.transparent) { (par.get(m.material) || par.set(m.material, []).get(m.material)).push(m); if (m.children.length) traits.push(m); gr.remove(m); }
+      for (const [mat, l] of par) { const ge = fusion(l); jete.push(ge); gr.add(new T.Mesh(ge, mat)); }
+      if (traits.length) { const ge = fusion(traits); jete.push(ge); gr.add(new T.Mesh(ge, trait)); }
+    }
   };
 
   // Construit un personnage. opt : { arme, rang, taille, sombre }
@@ -162,6 +179,7 @@ const Perso3D = (() => {
     if (R >= 6) { const gr = pivot(buste, 0, .5, -.35); gr.name = 'soleil'; for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; piece(gr, g('Cone', .035, .5, 4), lum, Math.sin(a) * .75, Math.cos(a) * .75, 0, [1, 1, .3], [0, 0, -a]); } piece(gr, g('Torus', .5, .012, 6, 48), lum); }
 
     racine.scale.setScalar([.93, 1, 1.07][L.taille] * (opt.taille || 1));
+    alleger(racine, jete); racine.traverse(o => { o.frustumCulled = false; });
     const noyau = tient.getObjectByName('noyau'), maillons = []; tient.traverse(o => o.name === 'maillon' && maillons.push(o));
     const soleil = buste.getObjectByName('soleil'), v = {}; let cote = 0;
     const vers = (o, ax, val, k) => { o.rotation[ax] += (val - o.rotation[ax]) * k; };
@@ -182,9 +200,10 @@ const Perso3D = (() => {
       if (e.pouvoir > 0) P = { ...P, bx: -.2, g: [-2.5, -.4, .7], d: [-2.5, -.4, -.7], hy0: .12 };
       if (e.esquive > 0) P = { ...P, bx: .6, by: .6, jg: [-1, 1.3], jd: [.4, 1], hy0: -.24 };
       if (e.blesse > 0) P = { ...P, bx: -.45, tx: -.35 };
-      if (e.pose) P = { ...P, g: [.04 + r * .02, -.18, .13], d: e.pose === 'arme' ? [-.35, -.9, -.2] : [.04 - r * .02, -.18, -.13] };
+      if (e.pose) P = { ...P, g: [.04 + r * .02, -.18, .13], d: e.pose === 'arme' ? [-.1, -.3, -.42] : [.04 - r * .02, -.18, -.13] };
       const kf = e.frappe >= 0 ? Math.min(1, dt * 30) : k;
       hanche.position.y += (.93 + P.hy0 + r * .006 - hanche.position.y) * k; vers(buste, 'x', P.bx + r * .015, kf); vers(buste, 'y', P.by, kf); vers(tete, 'y', -P.by * .7 + (e.pose ? Math.sin(t * .6) * .12 : 0), kf); vers(tete, 'x', P.tx - P.bx * .5, kf);
+      vers(tient, 'x', e.pose ? 2.75 : 1.75, k); if (second) vers(second, 'x', e.pose ? 2.75 : 1.75, k);
       const m = (o, q) => { vers(o[0], 'x', q[0], kf); vers(o[1], 'x', q[1], kf); if (q.length > 2) vers(o[0], 'z', q[2], kf); };
       m(bras[1], P.g); m(bras[0], P.d); m(jambes[1], P.jg); m(jambes[0], P.jd);
       corps.rotation.x += ((e.mort ? -1.45 : 0) - corps.rotation.x) * Math.min(1, dt * 7); corps.position.y = e.mort ? Math.max(0, -corps.rotation.x * .09) : 0;
@@ -195,5 +214,5 @@ const Perso3D = (() => {
     return { racine, corps, tete, buste, look: L, animer, coup: () => { cote ^= 1; }, detruire: () => { racine.removeFromParent(); jete.forEach(x => x.dispose()); } };
   };
   const auHasard = () => { const L = { ...LOOK }, u = l => l[Math.floor(Math.random() * l.length)]; for (const k in OPTIONS) L[k] = u(OPTIONS[k][1])[0]; for (const k in COULEURS) L[k] = u(COULEURS[k][1]); return L; };
-  return { LOOK, OPTIONS, COULEURS, creer, auHasard, g, toon, glow, piece, pivot };
+  return { LOOK, OPTIONS, COULEURS, creer, auHasard, g, toon, glow, piece, pivot, alleger };
 })();
