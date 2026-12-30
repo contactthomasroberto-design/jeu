@@ -1,0 +1,51 @@
+// Fabrique carte.js : npm i world-atlas@2.0.2 topojson-client@3.1.0, puis
+//   NODE_PATH=<dossier>/node_modules node outils/carte.js
+// Côtes : Natural Earth (domaine public). Provinces : chaque terre va à la ville la plus proche en marchant, avec du relief dans les frontières.
+const topo = require('topojson-client'), fs = require('fs'), path = require('path'), V = require('./villes.js');
+const monde = JSON.parse(fs.readFileSync(require.resolve('world-atlas/land-50m.json')));
+const GEO = topo.feature(monde, monde.objects.land);
+// Projection conique équidistante, centrée sur l'Europe
+const R = Math.PI / 180, p1 = 40 * R, p2 = 58 * R, l0 = 14 * R, n = (Math.cos(p1) - Math.cos(p2)) / (p2 - p1), G = Math.cos(p1) / n + p1, r0 = G - 48 * R;
+const brut = (lo, la) => { const r = G - la * R, t = n * (lo * R - l0); return [r * Math.sin(t), r0 - r * Math.cos(t)]; };
+const L = 1000, H = 860, ech = 1330, X0 = 470, Y0 = 470, proj = (lo, la) => { const [x, y] = brut(lo, la); return [X0 + x * ech, Y0 - y * ech]; };
+// 1. Terres en grille
+const terre = new Uint8Array(L * H);
+const anneaux = []; for (const f of GEO.features) for (const poly of f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates) for (const a of poly) { const q = a.filter(([lo, la]) => lo > -40 && lo < 80 && la > 15 && la < 78); if (q.length > 3) anneaux.push((q.length === a.length ? a : a.map(([lo, la]) => [Math.max(-40, Math.min(80, lo)), Math.max(15, Math.min(78, la))])).map(([lo, la]) => proj(lo, la))); }
+for (let y = 0; y < H; y++) { const xs = []; for (const a of anneaux) for (let i = 0; i < a.length - 1; i++) { const [x1, y1] = a[i], [x2, y2] = a[i + 1], c = y + .5; if ((y1 <= c) !== (y2 <= c)) xs.push(x1 + (c - y1) / (y2 - y1) * (x2 - x1)); } xs.sort((a, b) => a - b); for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.max(0, Math.ceil(xs[i] - .5)); x < L && x + .5 < xs[i + 1]; x++) terre[y * L + x] = 1; }
+// 2. Attribution par coût de marche avec bruit
+const al = (() => { let s = 7; return () => (s = s * 16807 % 2147483647) / 2147483647; })();
+const br = (pas) => { const w = Math.ceil(L / pas) + 2, g = Array.from({ length: w * (Math.ceil(H / pas) + 2) }, al); return (x, y) => { const u = x / pas, v = y / pas, i = u | 0, j = v | 0, a = u - i, b = v - j, k = (p, q) => g[(j + q) * w + i + p]; return (k(0, 0) * (1 - a) + k(1, 0) * a) * (1 - b) + (k(0, 1) * (1 - a) + k(1, 1) * a) * b; }; };
+const b1 = br(16), b2 = br(5), cout = (x, y) => .35 + 2.2 * b1(x, y) ** 2 + 1.1 * b2(x, y) ** 2;
+const id = new Int16Array(L * H).fill(-1), dist = new Float64Array(L * H).fill(1e9), tas = [];
+const pousser = (d, c, k) => { let i = tas.push([d, c, k]) - 1; while (i) { const p = (i - 1) >> 1; if (tas[p][0] <= tas[i][0]) break; [tas[p], tas[i]] = [tas[i], tas[p]]; i = p; } };
+const tirer = () => { const t = tas[0], f = tas.pop(); if (tas.length) { tas[0] = f; let i = 0; for (;;) { let m = i, a = 2 * i + 1; if (a < tas.length && tas[a][0] < tas[m][0]) m = a; if (a + 1 < tas.length && tas[a + 1][0] < tas[m][0]) m = a + 1; if (m === i) break; [tas[m], tas[i]] = [tas[i], tas[m]]; i = m; } } return t; };
+V.forEach((v, k) => { let [x, y] = proj(v.lon, v.lat).map(Math.round), m = 1e9, q; for (let j = -14; j <= 14; j++) for (let i = -14; i <= 14; i++) { const c = (y + j) * L + x + i; if (terre[c] && i * i + j * j < m) { m = i * i + j * j; q = c; } } if (q === undefined) throw v.ville + ' est en mer'; v.c = q; dist[q] = 0; pousser(0, q, k); });
+const VOIS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.41], [-1, 1, 1.41], [1, -1, 1.41], [-1, -1, 1.41]], MAXD = 92;
+while (tas.length) { const [d, c, k] = tirer(); if (d > dist[c] || id[c] >= 0) continue; id[c] = k; const x = c % L, y = c / L | 0; for (const [i, j, w] of VOIS) { const X = x + i, Y = y + j; if (X < 0 || Y < 0 || X >= L || Y >= H) continue; const e = Y * L + X, g = d + w * cout(X, Y) * (terre[e] ? 1 : 7); if (g < dist[e] && g < MAXD) { dist[e] = g; pousser(g, e, k); } } }
+for (let c = 0; c < L * H; c++) if (!terre[c]) id[c] = -1; else if (id[c] < 0) id[c] = -2; // -2 : terres hors jeu
+// petites taches isolées : rattachées à la voisine majoritaire, îlots minuscules noyés
+const vu = new Uint8Array(L * H), taille = {}; const taches = [];
+for (let c = 0; c < L * H; c++) if (id[c] !== -1 && !vu[c]) { const k = id[c], p = [c]; vu[c] = 1; for (let i = 0; i < p.length; i++) for (const e of [p[i] + 1, p[i] - 1, p[i] + L, p[i] - L]) if (e >= 0 && e < L * H && !vu[e] && id[e] === k) { vu[e] = 1; p.push(e); } taches.push([k, p]); taille[k] = Math.max(taille[k] || 0, p.length); }
+for (const [k, p] of taches) if (p.length < 14 && p.length < taille[k]) { const n = {}; for (const c of p) for (const e of [c + 1, c - 1, c + L, c - L]) if (id[e] !== undefined && id[e] !== k) n[id[e]] = (n[id[e]] || 0) + 1; const m = +(Object.entries(n).sort((a, b) => b[1] - a[1])[0] || [k])[0]; for (const c of p) id[c] = m; }
+// 3. Frontières partagées : arcs entre carrefours, simplifiés puis lissés
+const val = (x, y) => x < 0 || y < 0 || x >= L || y >= H ? -3 : id[y * L + x], W = L + 1, ar = new Map(), lier = (a, b) => { (ar.get(a) || ar.set(a, []).get(a)).push(b); (ar.get(b) || ar.set(b, []).get(b)).push(a); };
+for (let y = 0; y <= H; y++) for (let x = 0; x <= L; x++) { if (x < L && val(x, y - 1) !== val(x, y)) lier(y * W + x, y * W + x + 1); if (y < H && val(x - 1, y) !== val(x, y)) lier(y * W + x, (y + 1) * W + x); }
+const fait = new Set(), cle = (a, b) => a < b ? a + '_' + b : b + '_' + a, arcs = [], suivre = (a, b) => { const l = [a]; let p = a, c = b; for (;;) { fait.add(cle(p, c)); l.push(c); if (ar.get(c).length !== 2 || c === a) break; const s = ar.get(c).find(z => z !== p); p = c; c = s; } return l; };
+for (const [a, v] of ar) if (v.length !== 2) for (const b of v) if (!fait.has(cle(a, b))) arcs.push(suivre(a, b)); for (const [a, v] of ar) for (const b of v) if (!fait.has(cle(a, b))) arcs.push(suivre(a, b));
+const dp = (p, tol) => { if (p.length < 3) return p; const [a, b] = [p[0], p[p.length - 1]]; let m = 0, k = 0; const dx = b[0] - a[0], dy = b[1] - a[1], q = Math.hypot(dx, dy); for (let i = 1; i < p.length - 1; i++) { const d = q ? Math.abs(dy * (p[i][0] - a[0]) - dx * (p[i][1] - a[1])) / q : Math.hypot(p[i][0] - a[0], p[i][1] - a[1]); if (d > m) { m = d; k = i; } } return m > tol ? [...dp(p.slice(0, k + 1), tol).slice(0, -1), ...dp(p.slice(k), tol)] : [a, b]; };
+const chaikin = p => { const o = [p[0]]; for (let i = 0; i < p.length - 1; i++) { const [a, b] = [p[i], p[i + 1]]; if (i) o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25]); if (i < p.length - 2) o.push([a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); } o.push(p[p.length - 1]); return o; };
+const A = arcs.map(l => { let p = l.map(k => [k % W, k / W | 0]); const s = l[1] - l[0], [x, y] = p[0], h = Math.abs(s) === 1, xx = s === -1 ? x - 1 : x, yy = s === -W ? y - 1 : y, c = h ? [val(xx, y - 1), val(xx, y)] : [val(x, yy), val(x - 1, yy)]; if (s < 0) c.reverse(); return { c, p: chaikin(dp(p, .8)).map(([a, b]) => [Math.round(a * 10) / 10, Math.round(b * 10) / 10]) }; }); // c = [gauche, droite]
+// 4. Anneaux par province : chaque arc orienté pour garder la province à droite
+const formes = k => { const l = []; A.forEach((a, i) => { if (a.c[1] === k) l.push([i, 0]); if (a.c[0] === k) l.push([i, 1]); }); const deb = ([i, r]) => A[i].p[r ? A[i].p.length - 1 : 0].join(), fin = ([i, r]) => A[i].p[r ? 0 : A[i].p.length - 1].join(), par = {}; l.forEach(e => (par[deb(e)] = par[deb(e)] || []).push(e)); const out = [], u = new Set(); for (const e of l) if (!u.has(e)) { const an = []; let c = e; while (c && !u.has(c)) { u.add(c); an.push(c[1] ? ~c[0] : c[0]); c = (par[fin(c)] || []).find(z => !u.has(z)); } out.push(an); } return out; };
+const P = V.map((v, k) => { let s = 0, sx = 0, sy = 0; for (let c = 0; c < L * H; c++) if (id[c] === k) { s++; sx += c % L; sy += c / L | 0; } if (s < 12) console.warn('minuscule :', v.ville, s); return { ...v, s, x: v.c % L + .5, y: (v.c / L | 0) + .5, a: formes(k), v: new Set(), m: new Set() }; });
+A.forEach(({ c: [a, b], p }) => { if (a >= 0 && b >= 0 && p.length > 1) { P[a].v.add(b); P[b].v.add(a); } });
+// 5. Liaisons maritimes : largeurs d'eau franchissables entre provinces côtières
+const cote = V.map(() => []); for (let y = 1; y < H - 1; y++) for (let x = 1; x < L - 1; x++) { const k = id[y * L + x]; if (k >= 0 && [1, -1, L, -L].some(e => id[y * L + x + e] === -1)) cote[k].push([x, y]); }
+P.forEach((p, i) => { p.port = cote[i].length > 5; });
+for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (P[i].port && P[j].port && !P[i].v.has(j)) { if (Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) > 175) continue; let m = 1e9, q; for (const a of cote[i]) for (const b of cote[j]) { const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (d < m) { m = d; q = [a, b]; } } if (m > 92) continue; let mer = 0; for (let t = 1; t < 40; t++) { const x = Math.round(q[0][0] + (q[1][0] - q[0][0]) * t / 40), y = Math.round(q[0][1] + (q[1][1] - q[0][1]) * t / 40), w = id[y * L + x]; if (w === -1 || w === i || w === j) mer++; } if (mer > 37 && m > 1.5) (P[i].cand = P[i].cand || []).push([m, j]), (P[j].cand = P[j].cand || []).push([m, i]); }
+P.forEach((p, i) => (p.cand || []).sort((a, b) => a[0] - b[0]).slice(0, 4).forEach(([, j]) => { p.m.add(j); P[j].m.add(i); }));
+// provinces inatteignables ?
+const at = new Set([0]), f = [0]; while (f.length) { const c = f.pop(); for (const e of [...P[c].v, ...P[c].m]) if (!at.has(e)) { at.add(e); f.push(e); } } P.forEach((p, i) => at.has(i) || console.warn('isolée :', p.ville));
+const sortie = { L, H, arcs: A.map(a => a.p.flat()), bord: A.map(a => a.c), hors: formes(-2), prov: P.map(p => ({ ville: p.ville, nom: p.nom, n: p.n, r: p.r, f: p.f, t: p.t, x: p.x, y: p.y, s: p.s, port: p.port ? 1 : 0, a: p.a, v: [...p.v], m: [...p.m] })) };
+fs.writeFileSync(path.join(__dirname, '../carte.js'), '// Fichier généré par outils/carte.js\nconst CARTE = ' + JSON.stringify(sortie) + ";\nif (typeof module !== 'undefined') module.exports = CARTE;\n");
+console.log(P.length, 'provinces', A.length, 'arcs', (JSON.stringify(sortie).length / 1024 | 0) + ' Ko'); console.log('Calais/Londres', P.find(p => p.ville === 'Londres').m, 'Bastia', [...P.find(p => p.ville === 'Bastia').m].map(i => P[i].ville));
